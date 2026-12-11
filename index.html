@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=600, height=600, initial-scale=1">
+<title>JARVIS 01</title>
+<style>
+  /* Gözlük ekranında siyah alan saydam görünür */
+  :root { --bg:#000; --text:#eef6ff; --soft:#8fa8c4; --accent:#59d8ff; --done:#6fe3a5; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font-family:system-ui,sans-serif; }
+  main { width:600px; height:600px; padding:28px; display:flex; flex-direction:column; gap:12px; }
+  h1 { font-size:34px; font-weight:600; }
+  .clock { font-size:118px; font-weight:200; line-height:1; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .soft { color:var(--soft); font-size:24px; }
+  #list { display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1; scrollbar-width:none; }
+  button { font:inherit; font-size:27px; text-align:left; color:var(--text); background:transparent;
+    border:2px solid #243447; border-radius:14px; padding:13px 18px; flex-shrink:0; }
+  button:focus { outline:none; border-color:var(--accent); background:#0c2b3a; }
+  button.done { color:var(--done); text-decoration:line-through; }
+</style>
+</head>
+<body>
+<main>
+  <div id="head"></div>
+  <div id="list"></div>
+</main>
+<script>
+// ---- Kendine göre değiştir ----
+const CITIES = [["İstanbul",41.01,28.98],["Ankara",39.93,32.86],["İzmir",38.42,27.14],
+  ["Bursa",40.19,29.06],["Antalya",36.89,30.71]];
+const START_TASKS = ["YKS: 20 soru çöz","KPSS sonuç tarihini kontrol et","JARVIS'i test et"];
+const START_PROJECTS = [["JARVIS 0.1",30],["MACK RUSH",0],["Dinozor Shorts",0]];
+
+// ---- Kayıt ----
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+let tasks = load("tasks", START_TASKS.map(t => ({ t, done:false })));
+let projects = load("projects", START_PROJECTS.map(([n, p]) => ({ n, p })));
+let city = load("city", 0);
+let screen = "home", weather = "Yükleniyor…";
+
+const head = document.getElementById("head");
+const list = document.getElementById("list");
+
+function button(label, action, cls) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.className = cls || "";
+  b.onclick = action;
+  list.appendChild(b);
+}
+
+function render(focus = 0) {
+  list.innerHTML = "";
+  if (screen === "home") {
+    head.innerHTML = '<div class="soft" id="hello"></div><div class="clock" id="clock"></div><div class="soft" id="date"></div>';
+    tick();
+    const left = tasks.filter(x => !x.done).length;
+    button(`Görevler (${left} kaldı)`, () => go("tasks"));
+    button("Projeler", () => go("projects"));
+    button(`${CITIES[city][0]}: ${weather}`, () => go("weather"));
+  } else if (screen === "tasks") {
+    head.innerHTML = "<h1>Görevler</h1>";
+    tasks.forEach((x, i) => button(x.t, () => { x.done = !x.done; save("tasks", tasks); render(i); }, x.done ? "done" : ""));
+    // Yazı girişi: bilgisayarda test ederken açılır
+    button("+ Yeni görev", () => {
+      const t = window.prompt("Görev adı");
+      if (t) { tasks.push({ t, done:false }); save("tasks", tasks); }
+      render(tasks.length - 1);
+    });
+  } else if (screen === "projects") {
+    head.innerHTML = '<h1>Projeler</h1><div class="soft">Seçince %10 ilerler</div>';
+    projects.forEach((x, i) => button(`${x.n}: %${x.p}`, () => {
+      x.p = x.p >= 100 ? 0 : x.p + 10; save("projects", projects); render(i);
+    }));
+  } else {
+    head.innerHTML = '<h1>Hava durumu</h1><div class="soft">Şehir seç</div>';
+    CITIES.forEach((c, i) => button(i === city ? `${c[0]}: ${weather}` : c[0], () => {
+      city = i; save("city", i); getWeather(); render(i);
+    }));
+  }
+  if (screen !== "home") button("Geri", () => go("home"));
+  const all = list.querySelectorAll("button");
+  all[Math.min(focus, all.length - 1)]?.focus();
+}
+
+function go(name) { screen = name; render(); }
+
+function tick() {
+  const el = document.getElementById("clock");
+  if (!el) return;
+  const now = new Date(), h = now.getHours();
+  el.textContent = now.toLocaleTimeString("tr-TR", { hour:"2-digit", minute:"2-digit" });
+  document.getElementById("date").textContent = now.toLocaleDateString("tr-TR", { weekday:"long", day:"numeric", month:"long" });
+  document.getElementById("hello").textContent =
+    (h < 6 ? "İyi geceler" : h < 12 ? "Günaydın" : h < 18 ? "İyi günler" : "İyi akşamlar") + ", ben JARVIS";
+}
+
+async function getWeather() {
+  const asked = city, [, lat, lon] = CITIES[asked];
+  weather = "Yükleniyor…";
+  let result;
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation`);
+    if (!r.ok) throw new Error();
+    const { current } = await r.json();
+    result = `${Math.round(current.temperature_2m)}°C, ${current.precipitation > 0 ? "yağışlı" : "yağış yok"}`;
+  } catch { result = "bağlantı yok"; }
+  if (asked !== city) return;
+  weather = result;
+  const focus = [...list.children].indexOf(document.activeElement);
+  render(Math.max(focus, 0));
+}
+
+// Yön tuşları ve Enter (Neural Band hareketleri bu tuşlar olarak gelir)
+document.addEventListener("keydown", e => {
+  const all = [...list.querySelectorAll("button")];
+  const i = all.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const next = (i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length;
+    all[next].focus();
+    all[next].scrollIntoView({ block:"nearest" });
+  } else if ((e.key === "Escape" || e.key === "ArrowLeft") && screen !== "home") {
+    go("home");
+  }
+});
+
+setInterval(tick, 1000);
+setInterval(getWeather, 15 * 60 * 1000);
+render();
+getWeather();
+</script>
+</body>
+</html>
